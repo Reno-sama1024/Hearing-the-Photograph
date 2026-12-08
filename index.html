@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<title>聽見照片</title>
+<meta name="claude:search" content="影像轉聲音工具：拍照或選一張圖，掃描線從左到右把它變成音樂。高度是音高、亮度是音量，可選音階、音色、BPM，並匯出 WAV。二進制直讀模式把像素位元組直接當聲音播放，也能把聲音讀回圖片，或丟任何檔案進去聽。另有頻譜藏圖模式，把圖片藏進聲音的頻譜裡。暗房紅光風格。Databending, glitch art, image to sound, photo sonification, spectrogram art.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap">
+<style>
+/* VOICE a playful darkroom tool
+   IDEA a strip of sound film under a red safelight
+   PICTURE the photo itself, with sprocket holes and an optical soundtrack
+   COLOUR safelight red ground, near-black film, warm white light
+   TYPE Noto Sans TC 900 + 400
+   LAYOUT film on top, controls below, play bar always in reach */
+:root{color-scheme:dark;--bg:#a80f1c;--deep:#7d0813;--film:#1c0406;--ink:#fff3ee;--soft:#ffd3cb}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC","PingFang TC",sans-serif;overflow-x:clip}
+main{max-width:1080px;margin:auto;padding:0 max(16px,3vw) 24px}
+button,select,.btn{font:inherit;color:inherit;min-height:44px;border-radius:6px;cursor:pointer}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<style>
+h1{font-size:32px;font-weight:900;line-height:1.05;margin:18px 0 4px}
+.sub{margin:0 0 12px;color:var(--soft)}
+.film{background:var(--film);margin:0 calc(-1*max(16px,3vw));padding:8px 0}
+.holes{height:14px;margin:0 8px;background:repeating-linear-gradient(90deg,transparent 0 8px,var(--bg) 8px 20px,transparent 20px 28px)}
+#view{display:block;width:100%;max-height:56vh;margin:8px 0;cursor:crosshair;touch-action:manipulation;background:#000}
+#track{display:block;width:100%;height:44px;margin-bottom:8px}
+.src{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 10px}
+.btn{display:grid;place-items:center;background:var(--ink);color:#5c050d;font-weight:700;position:relative}
+.btn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.btn:focus-within{outline:3px solid #fff;outline-offset:2px}
+</style>
+<h1>聽見照片</h1>
+<p class="sub">把圖片變成聲音。點畫面可以跳著聽。</p>
+<div class="film"><div class="holes"></div><canvas id="view" role="img" aria-label="正在轉成聲音的圖片，白線是目前播放位置"></canvas><canvas id="track" aria-hidden="true"></canvas><div class="holes"></div></div>
+<div id="tape" hidden><label class="lab" for="seek"><span id="fname"></span><output id="clock"></output></label><input id="seek" type="range" min="0" max="1000" value="0"><button id="back" class="btn" hidden></button></div>
+<div class="src">
+<label class="btn">拍一張<input id="cam" type="file" accept="image/*" capture="environment"></label>
+<label class="btn">從相簿選<input id="pick" type="file" accept="image/*"></label>
+</div>
+<style>
+#tape{margin-top:12px}#tape .lab{overflow-wrap:anywhere}#tape .lab output{margin-left:12px}#back{width:100%;border:0;padding:8px 12px;overflow-wrap:anywhere}
+fieldset{border:0;padding:0;margin:0 0 14px}
+legend,.lab{padding:0;margin-bottom:6px;font-weight:700;display:block}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button{flex:1 1 72px;border:0;background:var(--deep);padding:0 8px}
+.seg button[aria-pressed=true]{background:var(--film);box-shadow:inset 0 0 0 2px var(--ink);font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 28px;margin-top:16px}
+.lab output{float:right;font-weight:400}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--ink)}
+select{width:100%;background:var(--deep);border:0;padding:0 12px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px}
+.check input{width:22px;height:22px;accent-color:var(--ink)}
+#hint{color:var(--soft);margin:8px 0 0}
+[hidden]{display:none!important}
+.bar{position:sticky;bottom:0;display:flex;gap:10px;background:var(--bg);padding:10px 0 12px}
+.bar button{border:0;font-weight:700;background:var(--film);flex:1;min-height:52px}
+#play{flex:2;background:var(--ink);color:#5c050d;font-size:18px}
+#msg{min-height:1.5em;margin:0;color:var(--ink)}
+</style>
+<fieldset><legend>沒照片？先用這些</legend><div class="seg" id="samples"></div></fieldset>
+<fieldset><legend>玩法</legend><div class="seg" id="mode"></div><p id="hint"></p></fieldset>
+<div class="grid">
+<fieldset class="mus"><legend>音色</legend><div class="seg" id="voice"></div></fieldset>
+<fieldset class="mus"><legend>音階</legend><div class="seg" id="scale"></div></fieldset>
+<fieldset class="mus"><label class="lab" for="key">調</label><select id="key"></select></fieldset>
+<fieldset class="mus"><label class="lab" for="dens">同時幾個音<output id="densO"></output></label><input id="dens" type="range" min="1" max="6" value="3"></fieldset>
+<fieldset class="seq"><label class="lab" for="bpm">BPM<output id="bpmO"></output></label><input id="bpm" type="range" min="80" max="220" value="120"></fieldset>
+<fieldset class="seq"><legend>長度</legend><div class="seg" id="bars"></div></fieldset>
+<fieldset class="raw" id="kind"><legend>讀哪一種位元組</legend><div class="seg" id="bytes"></div></fieldset>
+<fieldset class="raw"><legend>任何檔案：exe、zip、程式碼都行</legend><label class="btn">選一個檔案<input id="any" type="file"></label></fieldset>
+<fieldset class="raw"><legend>反過來：把聲音變回圖片或原檔</legend><label class="btn">選一個音檔<input id="snd" type="file" accept="audio/*,.wav,.mp3,.flac"></label></fieldset>
+<label class="check seq"><input id="inv" type="checkbox">明暗反轉（白紙黑字、白天照片適合開）</label>
+</div>
+<p id="msg" role="status"></p>
+<div class="bar"><button id="play">播放</button><button id="save">存成 WAV</button></div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id), SR=44100, NOTES=20, BINS=128;
+const view=$('view'),vx=view.getContext('2d'),track=$('track'),tx=track.getContext('2d');
+const photo=document.createElement('canvas'),px=photo.getContext('2d');
+const S={mode:'music',voice:'bell',scale:'penta',bars:4,sample:'city',bytes:'px'};
+const SCALES={penta:[0,2,4,7,9],minor:[0,2,3,5,7,8,10],japan:[0,1,5,7,8],chroma:[0,1,2,3,4,5,6,7,8,9,10,11]};
+const OPTS={mode:[['music','變成音樂'],['spec','頻譜藏圖'],['raw','二進制直讀']],bytes:[['px','像素 RGB'],['file','圖檔本身']],voice:[['bell','鐘琴'],['pluck','撥弦'],['chip','8-bit'],['core','Hardcore']],
+ scale:[['penta','五聲'],['minor','小調'],['japan','和風'],['chroma','半音']],bars:[[2,'2 小節'],[4,'4 小節'],[8,'8 小節']],
+ samples:[['city','夜景'],['stairs','樓梯'],['stars','星空'],['face','鬼臉']]};
+const HINT={music:'每個亮點是一個音。偏紅的在左耳，偏藍的在右耳。',spec:'聽起來像雜訊，但用頻譜視覺化器看會浮出這張圖（線性頻率，0.5–12 kHz）。先把音量調小。',raw:'完全不翻譯，每個位元組直接當一個取樣點（44.1 kHz）。很吵，先把音量調小。'};
+let F=null,G=0,live=[],drag=false,fileBytes=null,fileName='',notes=[],audio=null,ctx=null,src=null,t0=0,playing=false,timer=0,dl=null;
+
+/* ---- pictures ---- */
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+function sample(k){
+ fileBytes=null;fileName='';dropF();
+ const W=photo.width=960,H=photo.height=640;seed=77;
+ const g=px.createLinearGradient(0,0,0,H);
+ const sky={city:['#070b26','#3a1a45'],stairs:['#0b0d12','#1b1d26'],stars:['#02030c','#0d1b3a'],face:['#000','#000']}[k];
+ g.addColorStop(0,sky[0]);g.addColorStop(1,sky[1]);px.fillStyle=g;px.fillRect(0,0,W,H);
+ if(k==='city'){
+  px.fillStyle='#fff6d8';px.beginPath();px.arc(730,105,42,0,7);px.fill();
+  for(let x=0;x<W;){const w=70+rnd()*70,h=170+rnd()*330;px.fillStyle='#0b0a14';px.fillRect(x,H-h,w-5,h);
+   for(let y=H-h+16;y<H-20;y+=32)for(let a=x+10;a<x+w-24;a+=24)if(rnd()<.42){px.fillStyle=['#ffd27a','#ffb04d','#bfe0ff','#fff1c4'][rnd()*4|0];px.fillRect(a,y,14,18)}
+   x+=w}
+ }else if(k==='stairs'){
+  for(let i=0;i<16;i++){const x=i*60,y=H-50-Math.min(i,15-i+1)*62;px.fillStyle='#2a2c38';px.fillRect(x,y,60,H-y);px.fillStyle=i%2?'#ffe9c9':'#cfe4ff';px.fillRect(x,y,60,18)}
+ }else if(k==='stars'){
+  for(let i=0;i<150;i++){const r=1.5+rnd()**4*11;px.fillStyle=['#fff','#a9ccff','#ffd0a8'][rnd()*3|0];px.beginPath();px.arc(rnd()*W,rnd()*H,r,0,7);px.fill()}
+ }else{
+  px.strokeStyle=px.fillStyle='#fff';px.lineWidth=20;px.beginPath();px.arc(480,320,275,0,7);px.stroke();
+  for(const s of[-1,1]){px.beginPath();px.moveTo(480+s*50,265);px.lineTo(480+s*185,165);px.lineTo(480+s*160,285);px.fill()}
+  px.beginPath();px.moveTo(290,360);for(let i=0;i<=8;i++)px.lineTo(290+i*47.5,(i%2?425:365)+Math.sin(i/8*Math.PI)*20);
+  px.quadraticCurveTo(480,640,290,360);px.fill();
+ }
+}
+function load(file){
+ if(!file)return;
+ const buf=file.arrayBuffer().catch(()=>null);
+ const url=URL.createObjectURL(file),im=new Image();
+ im.onload=async()=>{
+  const b=await buf;dropF();fileBytes=b&&new Uint8Array(b);fileName=file.name;
+  const a=Math.min(16/9,Math.max(1,im.width/im.height)),W=photo.width=960,H=photo.height=Math.round(960/a);
+  const s=Math.max(W/im.width,H/im.height);px.drawImage(im,(W-im.width*s)/2,(H-im.height*s)/2,im.width*s,im.height*s);
+  URL.revokeObjectURL(url);S.sample='';buttons();fit();change();
+ };
+ im.onerror=()=>{URL.revokeObjectURL(url);$('msg').textContent='這張圖打不開，換一張 JPG 或 PNG 試試。'};
+ im.src=url;
+}
+/* shrink the picture to cols x rows; brightness stretched to 0..1, row 0 = lowest pitch */
+function scan(cols,rows){
+ const c=document.createElement('canvas');c.width=cols;c.height=rows;
+ const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';
+ let from=photo;
+ for(let w=photo.width>>1,h=photo.height>>1;w>cols*2&&h>rows*2;w>>=1,h>>=1){const m=document.createElement('canvas');m.width=w;m.height=h;m.getContext('2d').drawImage(from,0,0,w,h);from=m}
+ x.drawImage(from,0,0,cols,rows);
+ const d=x.getImageData(0,0,cols,rows).data,L=new Float32Array(cols*rows),P=new Float32Array(cols*rows);
+ for(let r=0;r<rows;r++)for(let i=0;i<cols;i++){const p=(r*cols+i)*4,q=(rows-1-r)*cols+i;
+  L[q]=(d[p]*.3+d[p+1]*.59+d[p+2]*.11)/255;P[q]=Math.max(-.8,Math.min(.8,(d[p+2]-d[p])/130))}
+ const s=Float32Array.from(L).sort(),lo=s[s.length*.05|0],hi=Math.max(lo+.04,s[Math.min(s.length-1,s.length*.995|0)]),inv=$('inv').checked;
+ for(let i=0;i<L.length;i++){const v=Math.max(0,Math.min(1,(L[i]-lo)/(hi-lo)));L[i]=inv?1-v:v}
+ return{L,P};
+}
+
+/* ---- raw bytes: 480 px wide, RGB interleaved, one byte = one sample ---- */
+const RW=480,ROW=RW*3;
+function pixels(){
+ const h=photo.height>>1,c=document.createElement('canvas');c.width=RW;c.height=h;
+ const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(photo,0,0,RW,h);
+ const d=x.getImageData(0,0,RW,h).data,o=new Uint8Array(ROW*h);
+ for(let i=0,j=0;i<d.length;i+=4){o[j++]=d[i];o[j++]=d[i+1];o[j++]=d[i+2]}
+ return o;
+}
+function rawBytes(){
+ if(S.bytes==='px')return pixels();
+ if(!fileBytes)fileBytes=Uint8Array.from(atob(photo.toDataURL('image/jpeg',.92).split(',')[1]),c=>c.charCodeAt(0));
+ return fileBytes;
+}
+/* any file is a tape: read in slices, never held whole. One page = 640 rows = 20.9 s */
+const PAGE=ROW*640,big=()=>F&&S.mode==='raw';
+function dropF(){if(F){const was=playing;F=null;if(was){kill();playing=false;$('play').textContent='播放'}}}
+async function setF(blob,name,orig){
+ if(!blob.size){$('msg').textContent='這是空檔案，沒有東西可以聽。';return}
+ let play=blob;
+ if(blob.size<ROW*120){const b=new Uint8Array(await blob.arrayBuffer()),n=Math.ceil(ROW*120/b.length),o=new Uint8Array(n*b.length);for(let i=0;i<n;i++)o.set(b,i*b.length);play=new Blob([o])}
+ await play.slice(0,16).arrayBuffer();
+ const was=playing;if(was)stop();
+ F={blob,play,name,orig,at:0,page:-1,rows:Math.min(640,Math.ceil(play.size/ROW)),ov:[]};
+ S.mode='raw';S.sample='';S.bytes='px';fileBytes=null;
+ await page(0);buttons();fit();update();scrollTo({top:0});if(was)go(0);overview(F);
+}
+async function page(p){
+ const f=F;f.page=p;const o=new Uint8Array(await f.play.slice(p*PAGE,(p+1)*PAGE).arrayBuffer());
+ if(F!==f||f.page!==p)return;
+ const c=document.createElement('canvas');c.width=RW;c.height=f.rows;
+ const x=c.getContext('2d'),m=x.createImageData(RW,f.rows);
+ for(let i=0,j=0;i<m.data.length;i+=4){m.data[i]=o[j++];m.data[i+1]=o[j++];m.data[i+2]=o[j++];m.data[i+3]=255}
+ x.putImageData(m,0,0);photo.width=960;photo.height=f.rows*2;px.imageSmoothingEnabled=false;px.drawImage(c,0,0,960,f.rows*2);
+ if(audio&&!playing)draw();
+}
+async function overview(f){
+ for(let i=0;i<200;i++){const b=new Uint8Array(await f.play.slice(Math.floor(i/200*f.play.size),Math.floor(i/200*f.play.size)+1024).arrayBuffer());
+  if(F!==f)return;let a=0,q=0;for(const v of b){a+=v;q+=v*v}a/=b.length||1;f.ov.push(Math.sqrt(Math.max(0,q/(b.length||1)-a*a))/110)}
+ if(big())drawTrack();
+}
+function kill(){G++;for(const n of live)try{n.stop()}catch(e){}live=[];if(src){src.onended=null;src.stop();src=null}}
+function bigStart(at){
+ kill();const g=G,f=F,len=f.play.size;let byte=Math.min(len-1,Math.floor(at*len)),next=ctx.currentTime+.15;
+ t0=next-byte/SR;playing=true;$('play').textContent='停止';
+ const hp=ctx.createBiquadFilter(),vol=ctx.createGain();hp.type='highpass';hp.frequency.value=20;vol.gain.value=.22;hp.connect(vol).connect(ctx.destination);
+ const pump=async()=>{
+  try{while(g===G&&next-ctx.currentTime<4){
+   const b=new Uint8Array(await f.play.slice(byte,byte+SR*2).arrayBuffer());if(g!==G)return;
+   if(next<ctx.currentTime+.02){const late=ctx.currentTime+.05-next;next+=late;t0+=late}
+   const q=ctx.createBuffer(1,b.length,SR),d=q.getChannelData(0);for(let i=0;i<b.length;i++)d[i]=(b[i]-128)/128;
+   const n=ctx.createBufferSource();n.buffer=q;n.connect(hp);n.start(next);live.push(n);n.onended=()=>{live=live.filter(x=>x!==n)};
+   next+=b.length/SR;byte+=b.length;if(byte>=len)byte=0;
+  }}catch(e){if(g===G){stop();$('msg').textContent='檔案讀到一半斷了，重新選一次試試。'}return}
+  if(g===G)setTimeout(pump,400)};
+ pump();requestAnimationFrame(frame);
+}
+function tape(){
+ $('tape').hidden=!big();if(!big())return;
+ const p=pos(),t=x=>{x=Math.floor(x);const h=x/3600|0,m=(x/60|0)%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x%60).padStart(2,'0')},L=F.play.size/SR;
+ if(!drag)$('seek').value=p*1000;$('clock').textContent=t((drag?$('seek').value/1000:p)*L)+' / '+t(L);
+}
+/* 8-bit WAV: the sound data IS the file. An extra "orig" chunk keeps its name and size */
+function rawWav(blob,name){
+ const n=blob.size,pad=n%2,j=name?new TextEncoder().encode(JSON.stringify({name,size:n})):new Uint8Array(0),jp=j.length%2,extra=j.length?8+j.length+jp:0;
+ if(n+pad+extra+36>4294967295)throw new Error('超過 WAV 的 4 GB 上限');
+ const d=new DataView(new ArrayBuffer(44)),w=(o,t)=>[...t].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));
+ w(0,'RIFF');d.setUint32(4,36+n+pad+extra,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
+ d.setUint32(24,SR,true);d.setUint32(28,SR,true);d.setUint16(32,1,true);d.setUint16(34,8,true);w(36,'data');d.setUint32(40,n,true);
+ const e=new DataView(new ArrayBuffer(8));[...'orig'].forEach((c,i)=>e.setUint8(i,c.charCodeAt(0)));e.setUint32(4,j.length,true);
+ return new Blob([d.buffer,blob,new Uint8Array(pad),...(extra?[e.buffer,j,new Uint8Array(jp)]:[])],{type:'audio/wav'});
+}
+async function readWav(file){
+ const at=async(o,n)=>new DataView(await file.slice(o,o+n).arrayBuffer()),id=(d,o)=>String.fromCharCode(...[0,1,2,3].map(i=>d.getUint8(o+i)));
+ const h=await at(0,12);if(h.byteLength<12||id(h,0)!=='RIFF'||id(h,8)!=='WAVE')return null;
+ let o=12,ok=false,data=null,orig=null;
+ for(let k=0;k<64&&o+8<=file.size;k++){const c=await at(o,8),t=id(c,0),n=c.getUint32(4,true);
+  if(t==='fmt '){const q=await at(o+8,16);ok=q.getUint16(0,true)===1&&q.getUint16(2,true)===1&&q.getUint32(4,true)===SR&&q.getUint16(14,true)===8}
+  else if(t==='data')data=file.slice(o+8,o+8+n);
+  else if(t==='orig'&&n<4096)try{orig=JSON.parse(await file.slice(o+8,o+8+n).text())}catch(e){}
+  o+=8+n+n%2}
+ return ok&&data?{data,orig}:null;
+}
+async function anyFile(file){if(file)try{await setF(file,file.name,false)}catch(e){$('msg').textContent='這個檔案讀不了，換一個試試。'}}
+async function soundToImage(file){
+ if(!file)return;
+ $('msg').textContent='讀取聲音中…';
+ try{
+  const w=await readWav(file);
+  if(w){const g=w.orig&&typeof w.orig.name==='string'&&w.orig.size===w.data.size;await setF(w.data,g?w.orig.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(-120):file.name,g);return}
+  const v=(await new OfflineAudioContext(1,1,SR).decodeAudioData(await file.arrayBuffer())).getChannelData(0);
+  let half=0,N=Math.min(5000,v.length);for(let i=0;i<N;i++){const x=v[i]*128+128;if(Math.abs(x-Math.floor(x)-.5)<.03)half++}
+  const z=half>N*.9?127.5:128,o=new Uint8ClampedArray(v.length);for(let i=0;i<v.length;i++)o[i]=v[i]*128+z;
+  await setF(new Blob([o]),file.name,false);
+ }catch(e){$('msg').textContent='這個音檔讀不了，換 WAV 或 MP3 試試。'}
+}
+
+/* ---- sound ---- */
+function tone(f,kind){
+ const len=SR*{bell:1.5,pluck:.9,chip:.22,core:.3}[kind]|0,o=new Float32Array(len),w=2*Math.PI*f/SR;let ph=0;
+ for(let i=0;i<len;i++){const t=i/SR,end=Math.min(1,(len-i)/400,i/60);let v=0;
+  if(kind==='bell')v=Math.sin(w*i)*Math.exp(-3.5*t)+(f<5500?.45*Math.sin(w*2.76*i)*Math.exp(-9*t):0);
+  else if(kind==='pluck'){for(let n=1;n<7&&n*f<16000;n++)v+=Math.sin(w*n*i)/n*Math.exp(-(3+n*2.5)*t);v*=.8}
+  else if(kind==='chip'){for(let n=1;n<12&&n*f<16000;n+=2)v+=Math.sin(w*n*i)/n;v*=.6*Math.exp(-6*t)}
+  else{ph+=w/2*(1+5*Math.exp(-70*t));v=Math.tanh(7*(Math.sin(ph)+.35*Math.sin(ph*2.01)))*.6*Math.exp(-7*t)}
+  o[i]=v*end}
+ return o;
+}
+function render(){
+ if(big()){notes=[];audio={A:[],B:[],len:F.play.size,cols:1};$('msg').textContent='';return}
+ if(S.mode==='raw'){
+  const b=rawBytes(),A=new Float32Array(b.length);for(let i=0;i<b.length;i++)A[i]=(b[i]-128)/128;
+  notes=[];audio={A,B:A,len:A.length,cols:1};$('msg').textContent='';return;
+ }
+ const bpm=+$('bpm').value,cols=S.bars*16,len=Math.round(SR*60/bpm*4*S.bars),A=new Float32Array(len),B=new Float32Array(len);notes=[];
+ if(S.mode==='music'){
+  const{L,P}=scan(cols,NOTES),sc=SCALES[S.scale],root=(S.scale==='chroma'?57:45)+ +$('key').value,N=+$('dens').value,cache={};let was=new Set();
+  for(let c=0;c<cols;c++){
+   const cand=[];
+   for(let r=0;r<NOTES;r++){const v=L[r*cols+c],rise=Math.max(0,v-(c?L[r*cols+c-1]:0));
+    const peak=v-((r?L[(r-1)*cols+c]:0)+(r<NOTES-1?L[(r+1)*cols+c]:0))/2;
+    if(v>.22)cand.push({r,v,rise,s:v*.5+rise+peak*.6})}
+   cand.sort((a,b)=>b.s-a.s);const now=cand.slice(0,N);
+   for(const n of now)if(!was.has(n.r)||n.rise>.18||c%8===0)notes.push({c,r:n.r,v:n.v,p:P[n.r*cols+c]});
+   was=new Set(now.map(n=>n.r));
+  }
+  for(const n of notes){
+   const m=root+12*Math.floor(n.r/sc.length)+sc[n.r%sc.length],w=cache[m]||(cache[m]=tone(440*2**((m-69)/12),S.voice));
+   const at=Math.round(n.c*len/cols),g=(.25+.75*n.v)*(1-.45*n.r/NOTES),l=g*Math.sqrt((1-n.p)/2),r=g*Math.sqrt((1+n.p)/2);
+   for(let i=0,j=at;i<w.length;i++){A[j]+=w[i]*l;B[j]+=w[i]*r;if(++j===len)j=0}
+  }
+ }else{
+  const C=192,{L}=scan(C,BINS);seed=99;
+  for(let r=0;r<BINS;r++){
+   const w=2*Math.PI*(500+11500*r/(BINS-1))/SR,k=2*Math.cos(w),p=rnd()*6.283;let y1=Math.sin(p-w),y2=Math.sin(p-2*w);
+   for(let i=0,c=0;c<C;c++){const a=L[r*C+c]**2,b=L[r*C+(c+1)%C]**2,e=Math.round((c+1)*len/C),st=(b-a)/(e-i);
+    for(let g=a;i<e;i++,g+=st){const y=k*y1-y2;y2=y1;y1=y;A[i]+=y*g}}
+  }
+  for(let i=0;i<400;i++){A[i]*=i/400;A[len-1-i]*=i/400}
+  B.set(A);
+ }
+ let pk=0;for(let i=0;i<len;i++)pk=Math.max(pk,Math.abs(A[i]),Math.abs(B[i]));
+ const g=pk>1e-4?(S.mode==='music'?.85:.5)/pk:0;for(let i=0;i<len;i++){A[i]*=g;B[i]*=g}
+ audio={A,B,len,cols};
+ $('msg').textContent=pk>1e-4?'':'這張圖幾乎沒有亮暗差，聽不到東西。換一張或開明暗反轉。';
+}
+const pos=()=>playing&&ctx?Math.max(0,ctx.currentTime-t0)*SR/audio.len%1:big()?F.at:0;
+function start(at){
+ if(big())return bigStart(at);
+ kill();const mono=audio.A===audio.B,b=ctx.createBuffer(mono?1:2,audio.len,SR);b.copyToChannel(audio.A,0);if(!mono)b.copyToChannel(audio.B,1);
+ src=ctx.createBufferSource();src.buffer=b;src.loop=true;const raw=S.mode==='raw',hp=ctx.createBiquadFilter(),vol=ctx.createGain();hp.type='highpass';hp.frequency.value=20;vol.gain.value=.22;
+ if(raw)src.connect(hp).connect(vol).connect(ctx.destination);else src.connect(ctx.destination);
+ 
+ const s=at*audio.len/SR;src.start(0,s);t0=ctx.currentTime-s;playing=true;$('play').textContent='停止';requestAnimationFrame(frame);
+}
+function stop(){if(big())F.at=pos();kill();playing=false;$('play').textContent='播放';draw()}
+function go(at){
+ try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)({sampleRate:SR});ctx.resume();if(!audio)update();start(at)}
+ catch(e){$('msg').textContent='這個瀏覽器不讓網頁出聲，換 Chrome 開開看。'}
+}
+function update(){clearTimeout(timer);const at=pos();render();drawTrack();if(playing)start(at);draw()}
+function change(){clearTimeout(timer);$('msg').textContent='沖洗中…';timer=setTimeout(update,120)}
+
+/* ---- drawing ---- */
+function fit(){
+ const r=Math.min(2,devicePixelRatio||1),W=view.parentNode.clientWidth,H=Math.min(W*photo.height/photo.width,innerHeight*.56);
+ view.style.height=H+'px';view.width=W*r;view.height=H*r;track.width=W*r;track.height=44*r;
+ if(audio){drawTrack();draw()}
+}
+function area(){const s=Math.min(view.width/photo.width,view.height/photo.height),w=photo.width*s,h=photo.height*s;return{x:(view.width-w)/2,y:(view.height-h)/2,w,h}}
+const down=()=>S.mode==='raw'&&S.bytes==='px';
+function draw(){
+ const a=area();let p=pos();tape();
+ if(big()){const y=p*F.play.size,q=Math.floor(y/PAGE);if(q!==F.page)page(q).catch(()=>{});p=(y-q*PAGE)/(F.rows*ROW)}
+ vx.fillStyle='#000';vx.fillRect(0,0,view.width,view.height);
+ vx.globalAlpha=S.mode==='music'?.72:1;vx.drawImage(photo,a.x,a.y,a.w,a.h);vx.globalAlpha=1;
+ const cw=a.w/audio.cols,rh=a.h/NOTES;
+ for(const n of notes){const x=a.x+(n.c+.5)*cw,y=a.y+a.h-(n.r+.5)*rh,d=p*audio.cols-n.c,hit=playing&&d>=0&&d<2.5;
+  vx.fillStyle=hit?'#fff':'#ff5a4d';vx.strokeStyle='#1c0406';vx.lineWidth=2;vx.beginPath();vx.arc(x,y,Math.min(rh*.42,cw*.7)*(.55+.45*n.v)*(hit?2.1-d*.4:1),0,7);vx.fill();vx.stroke()}
+ if(playing){vx.fillStyle='#fff';if(down())vx.fillRect(a.x,a.y+p*a.h-2,a.w,4);else vx.fillRect(a.x+p*a.w-2,a.y,4,a.h)}
+}
+function drawTrack(){
+ const a=area(),H=track.height,n=Math.floor(a.w/2);tx.clearRect(0,0,track.width,H);tx.fillStyle='#ffd3cb';
+ if(big()){F.ov.forEach((v,i)=>{const h=Math.max(2,Math.min(1,v)*H);tx.fillRect(i*track.width/200,(H-h)/2,track.width/200-1,h)});return}
+ for(let i=0;i<n;i++){let m=0;for(let j=i*audio.len/n|0,e=(i+1)*audio.len/n|0;j<e;j+=7)m=Math.max(m,Math.abs(audio.A[j]),Math.abs(audio.B[j]));const h=Math.max(2,m*H);tx.fillRect(a.x+i*2,(H-h)/2,2,h)}
+}
+function frame(){if(!playing)return;draw();requestAnimationFrame(frame)}
+
+/* ---- controls ---- */
+function buttons(){
+ for(const k in OPTS){const key=k==='samples'?'sample':k;
+  if(!$(k).children.length)for(const[v,t]of OPTS[k]){const b=document.createElement('button');b.type='button';b.textContent=t;b._v=v;
+   b.onclick=()=>{S[key]=v;if(key==='sample'){sample(v);fit()}buttons();change()};$(k).append(b)}
+  for(const b of $(k).children)b.setAttribute('aria-pressed',S[key]===b._v)}
+ $('hint').textContent=HINT[S.mode];for(const e of document.querySelectorAll('.mus'))e.hidden=S.mode!=='music';for(const e of document.querySelectorAll('.seq'))e.hidden=S.mode==='raw';for(const e of document.querySelectorAll('.raw'))e.hidden=S.mode!=='raw';
+ $('kind').hidden=S.mode!=='raw'||!!F;$('fname').textContent=F?F.name:'';$('back').hidden=!(F&&F.orig);$('back').textContent=F?'還原成 '+F.name:'';$('tape').hidden=!big();
+ $('bpmO').textContent=$('bpm').value;$('densO').textContent=$('dens').value;
+}
+'C C# D D# E F F# G G# A A# B'.split(' ').forEach((n,i)=>$('key').add(new Option(n,(i+3)%12,n==='A',n==='A')));
+for(const id of['key','dens','bpm','inv'])$(id).addEventListener('input',()=>{buttons();change()});
+for(const id of['cam','pick'])$(id).addEventListener('change',e=>{load(e.target.files[0]);e.target.value=''});
+$('any').addEventListener('change',e=>{anyFile(e.target.files[0]);e.target.value=''});
+$('snd').addEventListener('change',e=>{soundToImage(e.target.files[0]);e.target.value=''});
+$('play').onclick=()=>playing?stop():go(big()?F.at:0);
+view.onclick=e=>{const a=area(),b=view.getBoundingClientRect(),x=down()?((e.clientY-b.top)*view.height/b.height-a.y)/a.h:((e.clientX-b.left)*view.width/b.width-a.x)/a.w;const y=Math.max(0,Math.min(.999,x));go(big()?Math.min(.9999,(F.page*PAGE+y*F.rows*ROW)/F.play.size):y)};
+$('seek').oninput=()=>{drag=true;if(!F)return;if(!playing){F.at=Math.min(.9999,$('seek').value/1000);draw()}else tape()};
+$('seek').onchange=()=>{drag=false;if(!F)return;F.at=Math.min(.9999,$('seek').value/1000);if(playing)start(F.at);else draw()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)stop()});
+function wav(){
+ const n=audio.len,d=new DataView(new ArrayBuffer(44+n*4)),s=(o,t)=>[...t].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));
+ s(0,'RIFF');d.setUint32(4,36+n*4,true);s(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,2,true);
+ d.setUint32(24,SR,true);d.setUint32(28,SR*4,true);d.setUint16(32,4,true);d.setUint16(34,16,true);s(36,'data');d.setUint32(40,n*4,true);
+ for(let i=0;i<n;i++){d.setInt16(44+i*4,audio.A[i]*32767,true);d.setInt16(46+i*4,audio.B[i]*32767,true)}
+ return new Blob([d.buffer],{type:'audio/wav'});
+}
+let busy=false;
+const save=async back=>{
+ if(busy)return;busy=true;
+ const filename=back?F.name:big()?F.name.replace(/\.wav$/i,'')+'.wav':S.mode==='raw'?`photo-raw-${S.bytes}.wav`:`photo-${S.mode}-${$('bpm').value}bpm.wav`;
+ try{
+  if($('msg').textContent==='沖洗中…')update();
+  const data=back?F.blob:big()?rawWav(F.blob,/\.(wav|mp3|flac|ogg|m4a)$/i.test(F.name)&&!F.orig&&F.blob.constructor!==File?'':F.name):S.mode==='raw'?rawWav(new Blob([rawBytes()]),S.bytes==='file'?fileName||'photo.jpg':''):wav();
+  if(dl){$('msg').textContent='等你確認下載…';await dl.save({filename,data});$('msg').textContent='已交給瀏覽器下載。'}
+  else if(window.top===window){const u=URL.createObjectURL(data),l=document.createElement('a');l.href=u;l.download=filename;document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);$('msg').textContent='已開始下載 '+filename}
+  else $('msg').textContent='這個畫面不支援下載，請改用單檔版 HTML。';
+ }catch(e){$('msg').textContent='沒有存成（'+String(e&&(e.code||e.name||e.message)||'不明原因').slice(0,80)+'）。請改用單檔版 HTML。'}
+ busy=false;
+};
+$('save').onclick=()=>save(false);$('back').onclick=()=>save(true);
+if(window.claude&&claude.use)claude.use('downloads').then(d=>{dl=d}).catch(()=>{});
+sample('city');buttons();fit();update();
+const ro=new ResizeObserver(()=>{if(Math.abs(view.parentNode.clientWidth-view.clientWidth*1)>1||view.width!==Math.floor(view.parentNode.clientWidth*Math.min(2,devicePixelRatio||1)))fit()});ro.observe(view.parentNode);
+}
+</script></body></html>
